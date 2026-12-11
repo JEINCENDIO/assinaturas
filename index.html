@@ -30,7 +30,7 @@ h1{font-size:1.5rem;margin:0 0 4px}
 #paper h2{font-size:2.6cqw;margin:0 0 2cqw}
 #paper p{margin:0 0 1.2cqw;font-size:1.55cqw}
 #pdate{position:absolute;left:8%;bottom:45.5cqw;font-size:1.65cqw}
-/* Área da assinatura com proporção 15cm x 8cm (largura x altura) ocupando até metade da tela */
+/* Área da assinatura com proporção 15cm x 8cm ocupando até metade da tela */
 #sigbox{position:absolute;left:8%;bottom:8.5cqw;width:78cqw;aspect-ratio:15/8;max-height:36cqw;display:flex;align-items:flex-end;justify-content:center;border:.35cqw dashed #bbb;border-radius:1cqw;color:#888;font-size:1.9cqw;padding:.5cqw;overflow:hidden}
 #sigbox.has{border-color:transparent}
 #sigimg{width:100%;height:100%;display:block;object-fit:fill;mix-blend-mode:multiply}
@@ -52,7 +52,7 @@ h1{font-size:1.5rem;margin:0 0 4px}
   <div id="tune" hidden>
     <label>Sensibilidade <input id="sens" type="range" min="0" max="100" value="50"></label>
     <div class="row" style="margin-top:10px"><span style="font-size:.9rem;color:var(--mut)">Cor da tinta</span>
-      <button class="chip on" data-c="20,22,30" style="background:#14161e" aria-label="Preto"></button>
+      <button class="chip on" data-c="0,0,0" style="background:#000000" aria-label="Preto"></button>
       <button class="chip" data-c="20,40,150" style="background:#142896" aria-label="Azul"></button>
     </div>
   </div>
@@ -83,7 +83,7 @@ const CM_TO_PT = 28.3464567;
 const BOX={x:64,y:152,w:Math.round(15*CM_TO_PT),h:Math.round(8*CM_TO_PT)};
 const $=id=>document.getElementById(id);
 const today=new Date().toLocaleDateString('pt-BR');
-let src=null,sig=null,ink=[20,22,30];
+let src=null,sig=null,ink=[0,0,0];
 
 $('ptitle').textContent=DOC.title;
 DOC.paras.forEach(t=>{const p=document.createElement('p');p.textContent=t;$('pbody').appendChild(p)});
@@ -106,7 +106,7 @@ document.querySelectorAll('.chip').forEach(b=>b.onclick=()=>{
 });
 
 function run(){
-  sig=extract(src,+$('sens').value,ink);
+  sig=melhorarAssinatura(src,+$('sens').value,ink);
   const im=$('sigimg');
   if(!sig){
     msg('Não encontrei a assinatura. Use papel branco, boa luz e caneta escura, ou aumente a sensibilidade.');
@@ -116,33 +116,139 @@ function run(){
   $('sigph').hidden=true;$('sigbox').classList.add('has');$('dl').disabled=$('send').disabled=false;
 }
 
-function extract(img,sens,col){
+// Convolução 3x3 genérica em canal único (usada para blur 3x3 e erosão elíptica 3x3)
+function conv3x3(data,w,h,mode){
+  const out=new Uint8ClampedArray(w*h);
+  // Kernel elíptico 3x3: cruz + diagonais (raio <= 1.42)
+  const mask=[1,1,1,1,1,1,1,1,1];
+  for(let y=0;y<h;y++){
+    for(let x=0;x<w;x++){
+      if(mode==='blur'){
+        // GaussianBlur (3, 3), sigma ~ 0.8 -> [1,2,1; 2,4,2; 1,2,1]/16
+        const g=[1,2,1,2,4,2,1,2,1];
+        let acc=0,k=0;
+        for(let dy=-1;dy<=1;dy++){
+          const yy=Math.min(h-1,Math.max(0,y+dy));
+          for(let dx=-1;dx<=1;dx++){
+            const xx=Math.min(w-1,Math.max(0,x+dx));
+            acc+=data[yy*w+xx]*g[k++];
+          }
+        }
+        out[y*w+x]=Math.round(acc/16);
+      }else if(mode==='erode'){
+        // Erosão: valor mínimo na vizinhança (escurece traços claros sobre fundo claro)
+        let minVal=255,k=0;
+        for(let dy=-1;dy<=1;dy++){
+          const yy=Math.min(h-1,Math.max(0,y+dy));
+          for(let dx=-1;dx<=1;dx++){
+            const xx=Math.min(w-1,Math.max(0,x+dx));
+            if(mask[k++]){
+              const v=data[yy*w+xx];
+              if(v<minVal)minVal=v;
+            }
+          }
+        }
+        out[y*w+x]=minVal;
+      }
+    }
+  }
+  return out;
+}
+
+// Limiar adaptativo Gaussiano (bloco 25x25, constante base 8)
+function adaptiveGaussianThreshold(gray,w,h,blockSize,C){
+  const radius=Math.floor(blockSize/2);
+  const sigma=blockSize/6;
+  const weights=[];
+  let wSum=0;
+  for(let dy=-radius;dy<=radius;dy++){
+    for(let dx=-radius;dx<=radius;dx++){
+      const d2=dx*dx+dy*dy;
+      const wt=Math.exp(-d2/(2*sigma*sigma));
+      weights.push(wt);
+      wSum+=wt;
+    }
+  }
+  for(let i=0;i<weights.length;i++)weights[i]/=wSum;
+
+  // Imagem integral para cálculo rápido da média gaussiana
+  const integral=new Float64Array((w+1)*(h+1));
+  for(let y=1;y<=h;y++){
+    let rowSum=0;
+    for(let x=1;x<=w;x++){
+      rowSum+=gray[(y-1)*w+(x-1)];
+      integral[y*(w+1)+x]=integral[(y-1)*(w+1)+x]+rowSum;
+    }
+  }
+
+  const out=new Uint8ClampedArray(w*h);
+  for(let y=0;y<h;y++){
+    for(let x=0;x<w;x++){
+      let localMean=0,idx=0;
+      for(let dy=-radius;dy<=radius;dy++){
+        const yy=Math.min(h-1,Math.max(0,y+dy));
+        for(let dx=-radius;dx<=radius;dx++){
+          const xx=Math.min(w-1,Math.max(0,x+dx));
+          localMean+=gray[yy*w+xx]*weights[idx++];
+        }
+      }
+      // Se gray(x, y) > localMean - C -> 255 (fundo branco), senão -> 0 (traço escuro)
+      out[y*w+x]=gray[y*w+x]>(localMean-C)?255:0;
+    }
+  }
+  return out;
+}
+
+// Equivalente em JS a melhorar_assinatura(imagem, sensibilidade, corTinta)
+function melhorarAssinatura(img,sens,col){
   const s=Math.min(1,1400/Math.max(img.width,img.height));
   const w=Math.round(img.width*s),h=Math.round(img.height*s);
+  if(w<8||h<8)return null;
+
   const c=document.createElement('canvas');c.width=w;c.height=h;
   const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,w,h);
-  const d=x.getImageData(0,0,w,h),p=d.data;
-  const sm=document.createElement('canvas');sm.width=Math.max(8,Math.round(w/24));sm.height=Math.max(8,Math.round(h/24));
-  const sx=sm.getContext('2d');sx.imageSmoothingQuality='high';sx.drawImage(c,0,0,sm.width,sm.height);
-  const up=document.createElement('canvas');up.width=w;up.height=h;
-  const ux=up.getContext('2d',{willReadFrequently:true});ux.imageSmoothingQuality='high';ux.drawImage(sm,0,0,w,h);
-  const bg=ux.getImageData(0,0,w,h).data;
-  const T=0.8+(sens-50)/100*0.3, mx=Math.round(w*.02), my=Math.round(h*.02);
-  const rows=new Uint16Array(h),cols=new Uint16Array(w);
-  for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){
-    const i=(yy*w+xx)*4;
-    const l=.299*p[i]+.587*p[i+1]+.114*p[i+2];
-    const b=Math.max(1,.299*bg[i]+.587*bg[i+1]+.114*bg[i+2]);
-    let a=(T-l/b)/0.2;a=a<0?0:a>1?1:a;
-    if(xx<mx||xx>w-mx||yy<my||yy>h-my)a=0;
-    p[i]=col[0];p[i+1]=col[1];p[i+2]=col[2];p[i+3]=Math.round(a*255);
-    if(a>.22){rows[yy]++;cols[xx]++}
+  const rgbaData=x.getImageData(0,0,w,h);
+  const p=rgbaData.data;
+
+  // 1. Escala de cinza
+  const gray=new Uint8ClampedArray(w*h);
+  for(let i=0,j=0;i<p.length;i+=4,j++){
+    gray[j]=Math.round(0.299*p[i]+0.587*p[i+1]+0.114*p[i+2]);
   }
+
+  // 2. Suaviza levemente (GaussianBlur 3x3) sem apagar traços finos
+  const blur=conv3x3(gray,w,h,'blur');
+
+  // 3. Limiar adaptativo Gaussiano (bloco 25, constante base 8 ajustada pela sensibilidade)
+  const C=8+((sens-50)/50)*5;
+  const limpa=adaptiveGaussianThreshold(blur,w,h,25,C);
+
+  // 4. Engrossa o traço com erosão morfológica elíptica (3x3, iterations = 2)
+  let assinaturaEscura=conv3x3(limpa,w,h,'erode');
+  assinaturaEscura=conv3x3(assinaturaEscura,w,h,'erode');
+
+  // 5. Fundo branco (> 200) vira transparente (alpha = 0) e traços recebem cor da tinta
+  const rows=new Uint16Array(h),cols=new Uint16Array(w);
+  for(let yy=0;yy<h;yy++){
+    for(let xx=0;xx<w;xx++){
+      const j=yy*w+xx;
+      const i=j*4;
+      const v=assinaturaEscura[j];
+      if(v>200){
+        p[i]=255;p[i+1]=255;p[i+2]=255;p[i+3]=0;
+      }else{
+        p[i]=col[0];p[i+1]=col[1];p[i+2]=col[2];p[i+3]=255;
+        rows[yy]++;cols[xx]++;
+      }
+    }
+  }
+
   let y0=0,y1=h-1,x0=0,x1=w-1;
   while(y0<h&&rows[y0]<1)y0++;while(y1>y0&&rows[y1]<1)y1--;
   while(x0<w&&cols[x0]<1)x0++;while(x1>x0&&cols[x1]<1)x1--;
   if(y1-y0<8||x1-x0<8)return null;
-  x.putImageData(d,0,0);
+
+  x.putImageData(rgbaData,0,0);
   const pad=2,cw=x1-x0+1+pad*2,ch=y1-y0+1+pad*2;
   const o=document.createElement('canvas');o.width=cw;o.height=ch;
   o.getContext('2d').drawImage(c,x0-pad,y0-pad,cw,ch,0,0,cw,ch);

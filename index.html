@@ -29,9 +29,9 @@ h1{font-size:1.5rem;margin:0 0 4px}
 #paper h2{font-size:3.03cqw;margin:0 0 4cqw}
 #paper p{margin:0 0 2cqw;font-size:1.85cqw}
 #pdate{position:absolute;left:10.76cqw;bottom:53cqw;font-size:1.85cqw}
-#sigbox{position:absolute;left:10.76cqw;bottom:21.5cqw;width:78cqw;height:28cqw;display:flex;align-items:flex-end;justify-content:center;border:.35cqw dashed #bbb;border-radius:1cqw;color:#888;font-size:2cqw;padding:1cqw}
+#sigbox{position:absolute;left:10.76cqw;bottom:21.5cqw;width:78cqw;height:28cqw;display:flex;align-items:flex-end;justify-content:center;border:.35cqw dashed #bbb;border-radius:1cqw;color:#888;font-size:2cqw;padding:.6cqw;overflow:hidden}
 #sigbox.has{border-color:transparent}
-#sigimg{width:100%;height:100%;object-fit:contain;object-position:bottom center;mix-blend-mode:multiply}
+#sigimg{width:100%;height:100%;display:block;object-fit:contain;object-position:center bottom;transform:scale(1.22);transform-origin:center bottom;mix-blend-mode:multiply}
 #pline{position:absolute;left:10.76cqw;bottom:19.8cqw;width:78cqw;border-top:1px solid #111}
 #plbl{position:absolute;left:10.76cqw;bottom:16.8cqw;font-size:1.65cqw}
 .in{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--bd);background:var(--card);color:var(--ink);font:inherit;margin-bottom:12px}
@@ -133,14 +133,14 @@ function extract(img,sens,col){
     let a=(T-l/b)/0.2;a=a<0?0:a>1?1:a;
     if(xx<mx||xx>w-mx||yy<my||yy>h-my)a=0;
     p[i]=col[0];p[i+1]=col[1];p[i+2]=col[2];p[i+3]=Math.round(a*255);
-    if(a>.3){rows[yy]++;cols[xx]++}
+    if(a>.22){rows[yy]++;cols[xx]++}
   }
   let y0=0,y1=h-1,x0=0,x1=w-1;
-  while(y0<h&&rows[y0]<2)y0++;while(y1>y0&&rows[y1]<2)y1--;
-  while(x0<w&&cols[x0]<2)x0++;while(x1>x0&&cols[x1]<2)x1--;
+  while(y0<h&&rows[y0]<1)y0++;while(y1>y0&&rows[y1]<1)y1--;
+  while(x0<w&&cols[x0]<1)x0++;while(x1>x0&&cols[x1]<1)x1--;
   if(y1-y0<8||x1-x0<8)return null;
   x.putImageData(d,0,0);
-  const pad=6,cw=x1-x0+1+pad*2,ch=y1-y0+1+pad*2;
+  const pad=2,cw=x1-x0+1+pad*2,ch=y1-y0+1+pad*2;
   const o=document.createElement('canvas');o.width=cw;o.height=ch;
   o.getContext('2d').drawImage(c,x0-pad,y0-pad,cw,ch,0,0,cw,ch);
   return o;

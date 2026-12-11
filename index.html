@@ -129,3 +129,13 @@ function extract(img,sens,col){
     const i=(yy*w+xx)*4;
     const l=.299*p[i]+.587*p[i+1]+.114*p[i+2];
     const b=Math.max(1,.299*bg[i]+.587*bg[i+1]+.114*bg[i+2]);
+    let a=(T-l/b)/0.2;a=a<0?0:a>1?1:a;
+    if(xx<mx||xx>w-mx||yy<my||yy>h-my)a=0;
+    p[i]=col[0];p[i+1]=col[1];p[i+2]=col[2];p[i+3]=Math.round(a*255);
+    if(a>.3){rows[yy]++;cols[xx]++}
+  }
+  let y0=0,y1=h-1,x0=0,x1=w-1;
+  while(y0<h&&rows[y0]<2)y0++;while(y1>y0&&rows[y1]<2)y1--;
+  while(x0<w&&cols[x0]<2)x0++;while(x1>x0&&cols[x1]<2)x1--;
+  if(y1-y0<8||x1-x0<8)return null;
+  x.putImageData(d,0

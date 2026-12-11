@@ -83,7 +83,8 @@ const today=new Date().toLocaleDateString('pt-BR');
 let src=null,sig=null,ink=[20,22,30];
 
 $('ptitle').textContent=DOC.title;
-DOC.paras.forEach(t=>{const p=document.createElement('p');p.textContent=t;$('pbody').appendChild(p)});$('pdate').textContent='Data: '+today;
+DOC.paras.forEach(t=>{const p=document.createElement('p');p.textContent=t;$('pbody').appendChild(p)});
+$('pdate').textContent='Data: '+today;
 const msg=t=>{$('msg').textContent=t};
 
 async function load(e){
@@ -138,4 +139,93 @@ function extract(img,sens,col){
   while(y0<h&&rows[y0]<2)y0++;while(y1>y0&&rows[y1]<2)y1--;
   while(x0<w&&cols[x0]<2)x0++;while(x1>x0&&cols[x1]<2)x1--;
   if(y1-y0<8||x1-x0<8)return null;
-  x.putImageData(d,0
+  x.putImageData(d,0,0);
+  const pad=6,cw=x1-x0+1+pad*2,ch=y1-y0+1+pad*2;
+  const o=document.createElement('canvas');o.width=cw;o.height=ch;
+  o.getContext('2d').drawImage(c,x0-pad,y0-pad,cw,ch,0,0,cw,ch);
+  return o;
+}
+
+function wrap(t,font,size,max){
+  const out=[];let line='';
+  for(const w of t.split(' ')){
+    const tt=line?line+' '+w:w;
+    if(font.widthOfTextAtSize(tt,size)>max&&line){out.push(line);line=w}else line=tt;
+  }
+  if(line)out.push(line);return out;
+}
+
+async function buildPdf(){
+  const {PDFDocument,StandardFonts,rgb}=PDFLib;
+  const doc=await PDFDocument.create(),page=doc.addPage([595,842]);
+  const f=await doc.embedFont(StandardFonts.Helvetica),fb=await doc.embedFont(StandardFonts.HelveticaBold);
+  const k=rgb(.07,.07,.07);
+  page.drawText(DOC.title,{x:64,y:770,size:18,font:fb,color:k});
+  let y=732;
+  for(const t of DOC.paras){
+    for(const ln of wrap(t,f,11,467)){page.drawText(ln,{x:64,y,size:11,font:f,color:k});y-=17}
+    y-=8;
+  }
+  const n=$('nome').value.trim();
+  if(n){
+    page.drawText('Nome: '+n,{x:64,y:270,size:11,font:f,color:k});
+  }
+  page.drawText('Data: '+today,{x:64,y:250,size:11,font:f,color:k});
+  const blob=await new Promise(r=>sig.toBlob(r,'image/png'));
+  const img=await doc.embedPng(await blob.arrayBuffer());
+  const sc=Math.min(BOX.w/img.width,BOX.h/img.height),iw=img.width*sc,ih=img.height*sc;
+  page.drawImage(img,{x:BOX.x+(BOX.w-iw)/2,y:BOX.y,width:iw,height:ih});
+  page.drawLine({start:{x:64,y:160},end:{x:64+BOX.w,y:160},thickness:.8,color:k});
+  page.drawText('Assinatura',{x:64,y:146,size:9,font:f,color:k});
+  return doc.save();
+}
+
+function bytesParaBase64(bytes){
+  let bin='';
+  const arr=new Uint8Array(bytes);
+  for(let i=0;i<arr.byteLength;i++)bin+=String.fromCharCode(arr[i]);
+  return btoa(bin);
+}
+
+$('send').onclick=async()=>{
+  if(!sig)return;
+  const n=$('nome').value.trim();
+  if(!n){msg('Digite seu nome antes de enviar.');$('nome').focus();return}
+  $('send').disabled=true;
+  msg('Enviando documento assinado, aguarde…');
+  try{
+    const bytes=await buildPdf();
+    const pdfBase64=bytesParaBase64(bytes);
+    const nomeLimpo=n.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w]+/g,'-');
+    const nomeArquivo='termo-epi-'+nomeLimpo+'.pdf';
+
+    await fetch(URL_GOOGLE_SCRIPT,{
+      method:'POST',
+      mode:'no-cors',
+      headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify({pdfBase64:pdfBase64,nomeArquivo:nomeArquivo})
+    });
+
+    msg('✅ Documento enviado com sucesso! Obrigado.');
+  }catch(e){
+    msg('❌ Não foi possível enviar. Baixe o PDF e envie manualmente.');
+  }
+  $('send').disabled=false;
+};
+
+$('dl').onclick=async()=>{
+  if(!sig)return;
+  try{
+    const bytes=await buildPdf();
+    const u=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+    const a=document.createElement('a');a.href=u;a.download='documento-assinado.pdf';
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(u),5000);
+    msg('PDF baixado no seu aparelho.');
+  }catch(e){
+    msg('Não foi possível salvar o PDF. Tente de novo.');
+  }
+};
+</script>
+</body>
+</html>
